@@ -15,5 +15,5 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - run: pip install --require-hashes --only-binary=:all: -r requirements.txt
+      - run: 'pip install --require-hashes --only-binary=:all: -r requirements.txt'
       - run: python engine.py run --state "$RUNNER_TEMP/state" --start 2023-12-01 --end 2023-12-31 --boxes 521_135,522_135 --workers 4 --minutes 50
