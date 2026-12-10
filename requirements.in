@@ -1,0 +1,5 @@
+numpy==2.5.5
+scipy==1.18.1
+rasterio==1.5.2
+pyproj==3.8.0
+pystac-client==0.9.1

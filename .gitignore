@@ -1,0 +1,13 @@
+*
+!.gitignore
+!README.md
+!engine.py
+!detect.py
+!make_boxes.py
+!boxes.json
+!requirements.in
+!requirements.txt
+!check_public.py
+!.github/
+!.github/workflows/
+!.github/workflows/*.yml
