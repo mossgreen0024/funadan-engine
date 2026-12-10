@@ -8,6 +8,7 @@
 !requirements.in
 !requirements.txt
 !check_public.py
+
 !.github/
 !.github/workflows/
 !.github/workflows/*.yml

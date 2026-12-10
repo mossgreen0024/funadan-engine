@@ -1,0 +1,80 @@
+# 取り込み：区画を20に分けて同時に処理し、途中の数とページ用のデータを Cloudflare R2 に置く。
+# 手で動かす（最初の3年分）。毎日の分（直近15日）は schedule を有効にしてから。時間切れで残ったら、自分で続きを動かす。
+# ログに出すのは件数と時間だけ。鍵は Secrets（R2_KEY_ID・R2_SECRET・R2_ENDPOINT・R2_BUCKET）から渡す。
+name: ingest
+on:
+  workflow_dispatch:
+    inputs:
+      start: {description: "始め（YYYY-MM-DD）", required: true}
+      end: {description: "終わり（YYYY-MM-DD）", required: true}
+  # 毎日の更新は、R2 の Secrets を入れて最初の取り込みが済んでから有効にする
+  # schedule:
+  #   - cron: "30 21 * * *"
+permissions:
+  contents: read
+concurrency:
+  group: ingest
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: 'pip install --require-hashes --only-binary=:all: -r requirements.txt'
+      - name: dates
+        id: d
+        env:
+          IN_START: ${{ inputs.start }}
+          IN_END: ${{ inputs.end }}
+        run: |
+          [ -n "$R2_BUCKET" ] || { echo "R2 の設定がない"; exit 1; }
+          s="${IN_START:-$(date -u -d '15 days ago' +%F)}"; e="${IN_END:-$(date -u +%F)}"
+          [[ "$s" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$e" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "日付の形が違う"; exit 1; }
+          echo "start=$s" >> "$GITHUB_OUTPUT"; echo "end=$e" >> "$GITHUB_OUTPUT"
+      - run: python engine.py run --state "$RUNNER_TEMP/state" --start "${{ steps.d.outputs.start }}" --end "${{ steps.d.outputs.end }}" --shard "${{ matrix.shard }}/20" --workers 8 --minutes 320
+      - run: python engine.py export --state "$RUNNER_TEMP/state" --out "$RUNNER_TEMP/out" --shard "${{ matrix.shard }}/20"
+  finish:
+    needs: run
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: write
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: 'pip install --require-hashes --only-binary=:all: -r requirements.txt'
+      - id: m
+        run: python engine.py merge
+      - name: continue
+        if: steps.m.outputs.more != '0' && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_START: ${{ inputs.start }}
+          IN_END: ${{ inputs.end }}
+        run: gh workflow run ingest.yml -R "$GITHUB_REPOSITORY" -f start="$IN_START" -f end="$IN_END"

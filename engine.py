@@ -24,6 +24,24 @@ STEP = 5           # 見えたかを見る画素の間引き（10m×5＝50m ご�
 MAD_MAX, OBS_MIN, DENS_MAX = 12, 100, 2.0   # 白波・雲の日を外す（区画×写真ごと）
 
 
+def r2():
+    """Cloudflare R2（S3 互換）。R2_BUCKET と R2_ENDPOINT があるときだけ使う。
+    鍵は boto3 が標準の環境変数から自分で読む（GitHub の Secrets から渡す。このコードでは読まない）。"""
+    if not os.environ.get("R2_BUCKET"):
+        return None, None
+    import boto3
+    return boto3.client("s3", endpoint_url=os.environ["R2_ENDPOINT"], region_name="auto"), os.environ["R2_BUCKET"]
+
+
+def r2_get(c, bucket, key, path):
+    try:
+        c.download_file(bucket, key, path); return True
+    except Exception as ex:
+        if "404" in str(ex) or "NoSuchKey" in str(ex) or "Not Found" in str(ex):
+            return False
+        raise
+
+
 def box_bounds(name):
     x, y = map(int, name.split("_"))
     return x / 4, y / 4, x / 4 + 0.25, y / 4 + 0.25
@@ -132,8 +150,24 @@ class State:
 
 def run_box(args):
     name, root, start, end, deadline = args
-    t0 = time.time(); n_img = n_pass = n_err = 0
+    t0 = time.time()
+    c, bucket = r2()
+    if c:
+        for ext in (".npz", ".pts", ".done"):
+            r2_get(c, bucket, f"state/{name}{ext}", os.path.join(root, name + ext))
     st = State(root, name)
+    try:
+        return _run_box(name, st, start, end, deadline, t0)
+    finally:
+        if c:
+            for ext in (".npz", ".pts", ".done"):
+                f = os.path.join(root, name + ext)
+                if os.path.exists(f):
+                    c.upload_file(f, bucket, f"state/{name}{ext}")
+
+
+def _run_box(name, st, start, end, deadline, t0):
+    n_img = n_pass = n_err = 0
     items = search(name, start, end)
     passes = defaultdict(list)
     for it in items:
@@ -156,13 +190,18 @@ def run_box(args):
     return dict(box=name, stopped=False, imgs=n_img, passes=n_pass, errs=n_err, sec=round(time.time() - t0))
 
 
+def pick(a):
+    boxes = json.load(open(os.path.join(HERE, "boxes.json")))
+    if getattr(a, "boxes", None):
+        return [b for b in a.boxes.split(",") if b in boxes]
+    if getattr(a, "shard", None):
+        i, n = map(int, a.shard.split("/")); return boxes[i::n]
+    return boxes
+
+
 def cmd_run(a):
     from concurrent.futures import ProcessPoolExecutor
-    boxes = json.load(open(os.path.join(HERE, "boxes.json")))
-    if a.boxes:
-        boxes = [b for b in a.boxes.split(",") if b in boxes]
-    elif a.shard:
-        i, n = map(int, a.shard.split("/")); boxes = boxes[i::n]
+    boxes = pick(a)
     os.makedirs(a.state, exist_ok=True)
     deadline = time.time() + a.minutes * 60
     t0 = time.time(); tot = defaultdict(int); stopped = 0
@@ -176,11 +215,20 @@ def cmd_run(a):
     sec = time.time() - t0
     print(f"total: boxes={len(boxes)} imgs={tot['imgs']} passes={tot['passes']} errs={tot['errs']} stopped={stopped} "
           f"min={sec / 60:.1f} sec_per_img={sec * a.workers / max(tot['imgs'], 1):.1f}", flush=True)
+    c, bucket = r2()
+    if c and stopped:   # 時間切れで残った区画がある：続きの合図を置く
+        c.put_object(Bucket=bucket, Key=f"ctl/continue/{(a.shard or 'boxes').replace('/', '-')}", Body=b"1")
 
 
 def cmd_export(a):
     """ページ用：区画ごとに paid/名前.json（月ごとの傾向・過去の点）と free/名前.json（最新の日の点）、index.json。"""
-    boxes = json.load(open(os.path.join(HERE, "boxes.json")))
+    boxes = pick(a)
+    c, bucket = r2()
+    if c:
+        os.makedirs(a.state, exist_ok=True)
+        for name in boxes:
+            for ext in (".npz", ".pts", ".done"):
+                r2_get(c, bucket, f"state/{name}{ext}", os.path.join(a.state, name + ext))
     os.makedirs(os.path.join(a.out, "paid"), exist_ok=True); os.makedirs(os.path.join(a.out, "free"), exist_ok=True)
     index = {}
     for name in boxes:
@@ -210,8 +258,35 @@ def cmd_export(a):
         json.dump(dict(date=latest, pts=pts[latest] if latest else []), open(os.path.join(a.out, "free", name + ".json"), "w"),
                   separators=(",", ":"))
         index[name] = dict(latest=latest, updated=last_seen, passes=len(done))
-    json.dump(index, open(os.path.join(a.out, "index.json"), "w"), separators=(",", ":"))
+    part = os.path.join(a.out, f"index-{a.shard.replace('/', '-') if a.shard else 'all'}.json")
+    json.dump(index, open(part, "w"), separators=(",", ":"))
+    if not a.shard:
+        json.dump(index, open(os.path.join(a.out, "index.json"), "w"), separators=(",", ":"))
+    if c:
+        for name in index:
+            for kind in ("paid", "free"):
+                c.upload_file(os.path.join(a.out, kind, name + ".json"), bucket, f"pub/{kind}/{name}.json",
+                              ExtraArgs={"ContentType": "application/json"})
+        c.upload_file(part, bucket, "pub/index-parts/" + os.path.basename(part))
     print("exported", len(index), "boxes")
+
+
+def cmd_merge(a):
+    """R2 の pub/index-parts/ をまとめて pub/index.json にする。"""
+    c, bucket = r2()
+    index = {}
+    for o in c.list_objects_v2(Bucket=bucket, Prefix="pub/index-parts/").get("Contents", []):
+        index.update(json.loads(c.get_object(Bucket=bucket, Key=o["Key"])["Body"].read()))
+    c.put_object(Bucket=bucket, Key="pub/index.json", Body=json.dumps(index, separators=(",", ":")).encode(),
+                 ContentType="application/json")
+    print("index", len(index), "boxes")
+    more = c.list_objects_v2(Bucket=bucket, Prefix="ctl/continue/").get("Contents", [])
+    for o in more:
+        c.delete_object(Bucket=bucket, Key=o["Key"])
+    print("continue", len(more))
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write(f"more={len(more)}\n")
 
 
 if __name__ == "__main__":
@@ -221,5 +296,7 @@ if __name__ == "__main__":
     r.add_argument("--end", required=True); r.add_argument("--boxes"); r.add_argument("--shard")
     r.add_argument("--workers", type=int, default=4); r.add_argument("--minutes", type=float, default=330)
     e = sp.add_parser("export"); e.add_argument("--state", required=True); e.add_argument("--out", required=True)
+    e.add_argument("--boxes"); e.add_argument("--shard")
+    sp.add_parser("merge")
     a = ap.parse_args()
-    {"run": cmd_run, "export": cmd_export}[a.cmd](a)
+    {"run": cmd_run, "export": cmd_export, "merge": cmd_merge}[a.cmd](a)
