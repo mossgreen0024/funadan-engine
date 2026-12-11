@@ -25,18 +25,16 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--words")
     a = ap.parse_args()
     words = [w.strip() for w in open(a.words)] if a.words else []
-    words = [w for w in words if len(w) >= 3]
+    words = [w for w in words if len(w) >= 3 or (w and not w.isascii())]   # 全角の語は2字（名字など）も見る
     files = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], capture_output=True, text=True,
                            check=True).stdout.split()
     bad = 0
     for f in files:
         if f not in ALLOWED_FILES and not re.fullmatch(r"\.github/workflows/[\w.-]+\.yml", f):
             print(f"{f}: 送ってよいファイルの一覧にない"); bad += 1; continue
-        if f == "check_public.py":
-            continue
         for n, line in enumerate(open(f, encoding="utf-8", errors="replace"), 1):
             for kind, p in PATTERNS.items():
-                if re.search(p, line):
+                if f != "check_public.py" and re.search(p, line):   # 自分の中の形の一覧は、形の点検だけ外す（語の点検はかける）
                     print(f"{f}:{n}: {kind}"); bad += 1
             low = line.lower()
             for w in words:
