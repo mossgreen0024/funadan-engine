@@ -22,7 +22,7 @@ ALLOWED_FILES = {".gitignore", "README.md", "engine.py", "detect.py", "make_boxe
                  "requirements.txt", "check_public.py",
                  ".github/workflows/ingest.yml", ".github/workflows/speedtest.yml"}
 
-CO_AUTHOR = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"   # commit の説明の最後に付ける行
+CO_AUTHOR = re.compile(r"Co-Authored-By: Claude [\w .]+ <noreply@anthropic\.com>")   # commit の説明の最後に付ける行（モデルの名前は問わない）
 
 
 def main():
@@ -47,7 +47,7 @@ def main():
     if a.log:
         msg = subprocess.run(["git", "log", "origin/main..HEAD", "--format=%B"], capture_output=True, text=True, check=True).stdout
         for n, line in enumerate(msg.splitlines(), 1):
-            if line == CO_AUTHOR:   # 決まった作者の行（公開のアドレス）
+            if CO_AUTHOR.fullmatch(line):   # 決まった作者の行（公開のアドレス）
                 continue
             for kind, p in PATTERNS.items():
                 if re.search(p, line):
