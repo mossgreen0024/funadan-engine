@@ -23,11 +23,6 @@ jobs:
       fail-fast: false
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
-    env:
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET }}
-      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-      R2_BUCKET: ${{ secrets.R2_BUCKET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,13 +36,24 @@ jobs:
         env:
           IN_START: ${{ inputs.start }}
           IN_END: ${{ inputs.end }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
           [ -n "$R2_BUCKET" ] || { echo "R2 の設定がない"; exit 1; }
           s="${IN_START:-$(date -u -d '15 days ago' +%F)}"; e="${IN_END:-$(date -u +%F)}"
           [[ "$s" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$e" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "日付の形が違う"; exit 1; }
           echo "start=$s" >> "$GITHUB_OUTPUT"; echo "end=$e" >> "$GITHUB_OUTPUT"
-      - run: python engine.py run --state "$RUNNER_TEMP/state" --start "${{ steps.d.outputs.start }}" --end "${{ steps.d.outputs.end }}" --shard "${{ matrix.shard }}/20" --workers 8 --minutes 320
-      - run: python engine.py export --state "$RUNNER_TEMP/state" --out "$RUNNER_TEMP/out" --shard "${{ matrix.shard }}/20"
+      - env:   # R2 の鍵は、R2 を読み書きする手順にだけ渡す（部品の入れ替えなどほかの手順からは見えない）
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: python engine.py run --state "$RUNNER_TEMP/state" --start "${{ steps.d.outputs.start }}" --end "${{ steps.d.outputs.end }}" --shard "${{ matrix.shard }}/20" --workers 8 --minutes 320
+      - env:   # R2 の鍵は、R2 を読み書きする手順にだけ渡す（部品の入れ替えなどほかの手順からは見えない）
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: python engine.py export --state "$RUNNER_TEMP/state" --out "$RUNNER_TEMP/out" --shard "${{ matrix.shard }}/20"
   finish:
     needs: run
     if: always()
@@ -56,11 +62,6 @@ jobs:
     permissions:
       contents: read
       actions: write
-    env:
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET }}
-      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-      R2_BUCKET: ${{ secrets.R2_BUCKET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,6 +71,11 @@ jobs:
           python-version: "3.14"
       - run: 'pip install --require-hashes --only-binary=:all: -r requirements.txt'
       - id: m
+        env:   # R2 の鍵は、R2 を読み書きする手順にだけ渡す（部品の入れ替えなどほかの手順からは見えない）
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: python engine.py merge
       - name: continue
         if: steps.m.outputs.more != '0' && github.event_name == 'workflow_dispatch'
