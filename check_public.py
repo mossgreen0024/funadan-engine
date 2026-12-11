@@ -22,7 +22,7 @@ ALLOWED_FILES = {".gitignore", "README.md", "engine.py", "detect.py", "make_boxe
                  "requirements.txt", "check_public.py",
                  ".github/workflows/ingest.yml", ".github/workflows/speedtest.yml"}
 
-CO_AUTHOR = re.compile(r"Co-Authored-By: Claude [A-Za-z0-9 .]+ <noreply@anthropic\.com>")   # commit の説明の最後に付ける行（英数字のモデルの名前は問わない）。形の点検だけを外す
+CO_AUTHOR = re.compile(r"Co-Authored-By: Claude [A-Za-z0-9 .]+ <noreply@anthropic\.com>")   # commit の説明の最後に付ける行（英数字のモデルの名前は問わない）。外すのはメールアドレスの点検だけ
 
 
 def main():
@@ -48,7 +48,7 @@ def main():
         msg = subprocess.run(["git", "log", "origin/main..HEAD", "--format=%B"], capture_output=True, text=True, check=True).stdout
         for n, line in enumerate(msg.splitlines(), 1):
             for kind, p in PATTERNS.items():
-                if not CO_AUTHOR.fullmatch(line) and re.search(p, line):
+                if not (kind == "メールアドレス" and CO_AUTHOR.fullmatch(line)) and re.search(p, line):
                     print(f"commit の説明:{n}: {kind}"); bad += 1
             if any(w.lower() in line.lower() for w in words):
                 print(f"commit の説明:{n}: 一覧の語"); bad += 1
