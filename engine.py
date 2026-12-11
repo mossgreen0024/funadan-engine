@@ -1,7 +1,7 @@
 """衛星写真（Sentinel-2 L2A）から、区画ごとに「見えた回数」と「船の点」を足し込む。
 
 使い方：
-  python engine.py run --state 置き場 --start 2023-12-01 --end 2026-12-10 [--boxes 520_134,521_135 | --shard 0/20] [--workers 4] [--minutes 330]
+  python engine.py run --state 置き場 --start 2023-12-01 --end 2026-12-10 [--boxes 520_134,521_135] [--shard 0/20] [--workers 4] [--minutes 330]
   python engine.py export --state 置き場 --out 出力先
 
 区画（boxes.json）は0.25度四方。区画の中を0.0025度のマス（100×100）に分け、暦の月ごとに次を数える。
@@ -192,8 +192,8 @@ def _run_box(name, st, start, end, deadline, t0):
 
 def pick(a):
     boxes = json.load(open(os.path.join(HERE, "boxes.json")))
-    if getattr(a, "boxes", None):
-        return [b for b in a.boxes.split(",") if b in boxes]
+    if getattr(a, "boxes", None):   # 区画を絞る（--shard もあれば、絞った区画をさらに分ける）
+        boxes = [b for b in a.boxes.split(",") if b in boxes]
     if getattr(a, "shard", None):
         i, n = map(int, a.shard.split("/")); return boxes[i::n]
     return boxes
@@ -258,7 +258,8 @@ def cmd_export(a):
         json.dump(dict(date=latest, pts=pts[latest] if latest else []), open(os.path.join(a.out, "free", name + ".json"), "w"),
                   separators=(",", ":"))
         index[name] = dict(latest=latest, updated=last_seen, passes=len(done))
-    part = os.path.join(a.out, f"index-{a.shard.replace('/', '-') if a.shard else 'all'}.json")
+    tag = ("boxes-" if getattr(a, "boxes", None) else "") + (a.shard.replace('/', '-') if a.shard else 'all')
+    part = os.path.join(a.out, f"index-{tag}.json")   # 区画を絞った回は別の名前にして、全部の回の分を上書きしない
     json.dump(index, open(part, "w"), separators=(",", ":"))
     if not a.shard:
         json.dump(index, open(os.path.join(a.out, "index.json"), "w"), separators=(",", ":"))
@@ -276,7 +277,10 @@ def cmd_merge(a):
     c, bucket = r2()
     index = {}
     for o in c.list_objects_v2(Bucket=bucket, Prefix="pub/index-parts/").get("Contents", []):
-        index.update(json.loads(c.get_object(Bucket=bucket, Key=o["Key"])["Body"].read()))
+        for k, v in json.loads(c.get_object(Bucket=bucket, Key=o["Key"])["Body"].read()).items():
+            old = index.get(k)   # 同じ区画が2つの分にあるときは、新しく撮ったほう（同じなら回数の多いほう）を使う
+            if not old or (v.get("updated") or "", v.get("passes", 0)) > (old.get("updated") or "", old.get("passes", 0)):
+                index[k] = v
     c.put_object(Bucket=bucket, Key="pub/index.json", Body=json.dumps(index, separators=(",", ":")).encode(),
                  ContentType="application/json")
     print("index", len(index), "boxes")
