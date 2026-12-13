@@ -1,5 +1,5 @@
 # 取り込み：区画を20に分けて同時に処理し、途中の数とページ用のデータを Cloudflare R2 に置く。
-# 手で動かす（最初の3年分）。毎日の分（直近15日）は schedule を有効にしてから。時間切れで残ったら、自分で続きを動かす。
+# 毎日、直近15日の分を動かす（schedule）。期間を決めて手でも動かせる（最初の3年分はこれで入れた）。手で動かした分が時間切れで残ったら、自分で続きを動かす。
 # ログに出すのは件数と時間だけ。鍵は Secrets（R2_KEY_ID・R2_SECRET・R2_ENDPOINT・R2_BUCKET）から渡す。
 name: ingest
 on:
@@ -8,9 +8,8 @@ on:
       start: {description: "始め（YYYY-MM-DD）", required: true}
       end: {description: "終わり（YYYY-MM-DD）", required: true}
       boxes: {description: "区画を絞るとき（例 520_134,521_135。空なら全部）", required: false, default: ""}
-  # 毎日の更新は、R2 の Secrets を入れて最初の取り込みが済んでから有効にする
-  # schedule:
-  #   - cron: "30 21 * * *"
+  schedule:   # 毎日 6:30（日本時間）。直近15日の分
+    - cron: "30 21 * * *"
 permissions:
   contents: read
 concurrency:
