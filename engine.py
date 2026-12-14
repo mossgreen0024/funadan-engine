@@ -2,6 +2,7 @@
 
 使い方：
   python engine.py run --state 置き場 --start 2023-12-01 --end 2026-12-10 [--boxes 520_134,521_135] [--shard 0/20] [--workers 4] [--minutes 330]
+  （--start last は、区画ごとに、最後に済んだ撮影の日の15日前から。何日止まっても、次の回が続きから取る）
   python engine.py export --state 置き場 --out 出力先
 
 区画（boxes.json）は0.25度四方。区画の中を0.0025度のマス（100×100）に分け、暦の月ごとに次を数える。
@@ -10,7 +11,7 @@
 置き場には区画ごとに 名前.npz（数）・名前.pts（船の点：日付,経度,緯度）・名前.done（済んだ撮影）を置く。
 衛星写真は読んだら捨て、残すのはこの3つだけ。ログには件数と時間だけを出す（場所ごとの数は出さない）。
 """
-import argparse, json, os, sys, time
+import argparse, datetime, json, os, sys, time
 from collections import defaultdict
 import numpy as np
 
@@ -21,6 +22,7 @@ STAC = "https://earth-search.aws.element84.com/v1"
 N = 100            # 区画の1辺のマスの数
 D = 0.25 / N       # マスの大きさ（度）
 STEP = 5           # 見えたかを見る画素の間引き（10m×5＝50m ごと）
+BACK = 15          # --start last で、最後に済んだ日から戻る日数
 MAD_MAX, OBS_MIN, DENS_MAX = 12, 100, 2.0   # 白波・雲の日を外す（区画×写真ごと）
 
 
@@ -148,6 +150,12 @@ class State:
         self.done.add(key)
 
 
+def start_of(done, end):
+    """--start last の始めの日：最後に済んだ撮影の日の BACK 日前（遅れて公開される写真と、読めずに残った撮影を拾うため）。済みが無い区画は end の BACK 日前。"""
+    last = min(max((k[:10] for k in done), default=end), end)
+    return (datetime.date.fromisoformat(last) - datetime.timedelta(days=BACK)).isoformat()
+
+
 def run_box(args):
     name, root, start, end, deadline = args
     t0 = time.time()
@@ -156,6 +164,8 @@ def run_box(args):
         for ext in (".npz", ".pts", ".done"):
             r2_get(c, bucket, f"state/{name}{ext}", os.path.join(root, name + ext))
     st = State(root, name)
+    if start == "last":
+        start = start_of(st.done, end)
     try:
         return _run_box(name, st, start, end, deadline, t0)
     finally:
