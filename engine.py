@@ -291,6 +291,14 @@ def cmd_merge(a):
             old = index.get(k)   # 同じ区画が2つの分にあるときは、新しく撮ったほう（同じなら回数の多いほう）を使う
             if not old or (v.get("updated") or "", v.get("passes", 0)) > (old.get("updated") or "", old.get("passes", 0)):
                 index[k] = v
+    try:   # どの分にも無い区画は、今の一覧の行を残す（区画を絞った回が、前に絞った回の分を上書きしても、地図から消えないように）
+        now = json.loads(c.get_object(Bucket=bucket, Key="pub/index.json")["Body"].read())
+    except c.exceptions.NoSuchKey:
+        now = {}
+    boxes = set(json.load(open(os.path.join(HERE, "boxes.json"))))
+    for k, v in now.items():
+        if k in boxes:
+            index.setdefault(k, v)
     c.put_object(Bucket=bucket, Key="pub/index.json", Body=json.dumps(index, separators=(",", ":")).encode(),
                  ContentType="application/json")
     print("index", len(index), "boxes")
