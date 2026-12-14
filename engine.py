@@ -56,7 +56,7 @@ def search(name, start, end):
     for it in c.search(collections=["sentinel-2-l2a"], bbox=list(box_bounds(name)), datetime=f"{start}/{end}",
                        query={"eo:cloud_cover": {"lt": 70}}).items():
         out.append(dict(id=it.id, date=it.datetime.strftime("%Y-%m-%d"), platform=it.properties.get("platform", ""),
-                        **{k: it.assets[k].href for k in ("red", "green", "blue", "nir", "scl")}))
+                        **{k: it.assets[k].href for k in ("red", "green", "blue", "nir", "scl") if k in it.assets}))   # 一覧に色のファイルが欠けた写真がある。one() で読めなかった写真（err）として扱う
     return out
 
 
