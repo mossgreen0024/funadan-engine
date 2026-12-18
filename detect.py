@@ -19,7 +19,19 @@ def med15(x):
             out += rank.median(s, F)[7:-7, 7:-7]
         lo += 4095
     return out
-def detect(d, T=80, PK=110, SUM=250, BGMAX=110, K=7):
+def is_boat(dn,clear,lab,q,c,pk):
+    """候補の1つが船らしいか。白波・波頭はまわり（1km四方）にも似た明るい粒があり、雲の切れ端は縁がにじむ。船はまわりから浮き、縁が急に落ちる。
+    ratio：まわりの明るさの上位1%の値に対する倍率　edge：いちばん明るい画素の2つ隣（16画素）の、暗いほうから4分の1の値の割合"""
+    y,x=int(c[0]),int(c[1]); Y,X=slice(max(0,y-50),y+51),slice(max(0,x-50),x+51)
+    w=dn[Y,X]; me=lab[Y,X]==q
+    v=w[clear[Y,X]&~ndi.binary_dilation(me,iterations=3)]
+    ratio=pk/max(float(np.percentile(v,99)) if len(v)>500 else 99.0,20.0)
+    i,j=np.unravel_index(np.where(me,w,-1e9).argmax(),w.shape)
+    ring=[w[a,b] for a in range(i-2,i+3) for b in range(j-2,j+3) if max(abs(a-i),abs(b-j))==2 and 0<=a<w.shape[0] and 0<=b<w.shape[1]]
+    edge=float(np.percentile(ring,25))/pk
+    return (ratio>=8 and edge<=0.065) or (pk>=800 and ratio>=4 and edge<=0.25)   # 後ろは、航跡を引く船や大きい船
+def detect(d, T=80, PK=110, SUM=250, BGMAX=110, K=7, strict=False):
+    """strict：候補を1つずつ is_boat で見て、白波・波頭・雲の切れ端を外す"""
     nir=d["nir"].astype(np.float32); red=d["red"].astype(np.float32); scl=d["scl"]
     water=scl==6
     lab,n=ndi.label(~water)
@@ -44,5 +56,7 @@ def detect(d, T=80, PK=110, SUM=250, BGMAX=110, K=7):
     lm=ndi.maximum(mad,lab,idx)
     cy=ndi.center_of_mass(cand,lab,idx)
     keep=(sz>=2)&(sz<=150)&(pk>=np.maximum(PK,K*lm))&(sm>=SUM)
+    if strict:
+        for q in np.nonzero(keep)[0]: keep[q]=is_boat(dn,clear,lab,q+1,cy[q],pk[q])
     pts=np.array([(c[0],c[1],s) for c,s,k in zip(cy,sz,keep) if k]).reshape(-1,3)
     return clear,pts,st

@@ -23,6 +23,9 @@ N = 100            # 区画の1辺のマスの数
 D = 0.25 / N       # マスの大きさ（度）
 STEP = 5           # 見えたかを見る画素の間引き（10m×5＝50m ごと）
 BACK = 15          # --start last で、最後に済んだ日から戻る日数
+PRE = os.environ.get("R2_PREFIX", "")   # R2 の中の置き場。空は前の見分け方、v2/ は船を1つずつ見る見分け方（detect の strict）。混ざらないよう、数も一覧も別に置く
+if PRE not in ("", "v2/"):
+    sys.exit("R2_PREFIX は空か v2/")
 MAD_MAX, OBS_MIN, DENS_MAX = 12, 100, 2.0   # 白波・雲の日を外す（区画×写真ごと）
 
 
@@ -56,7 +59,7 @@ def search(name, start, end):
     for it in c.search(collections=["sentinel-2-l2a"], bbox=list(box_bounds(name)), datetime=f"{start}/{end}",
                        query={"eo:cloud_cover": {"lt": 70}}).items():
         out.append(dict(id=it.id, date=it.datetime.strftime("%Y-%m-%d"), platform=it.properties.get("platform", ""),
-                        **{k: it.assets[k].href for k in ("red", "green", "blue", "nir", "scl") if k in it.assets}))   # 一覧に色のファイルが欠けた写真がある。one() で読めなかった写真（err）として扱う
+                        **{k: it.assets[k].href for k in ("red", "nir", "scl") if k in it.assets}))   # 一覧に色のファイルが欠けた写真がある。one() で読めなかった写真（err）として扱う
     return out
 
 
@@ -84,12 +87,12 @@ def one(it, name):
             w = from_bounds(*b, ds.transform).intersection(Window(0, 0, ds.width, ds.height)).round_offsets().round_lengths()
             nir = ds.read(1, window=w); tr = ds.window_transform(w); wb = wbounds(w, ds.transform); crs = ds.crs
         bands = {"nir": nir}
-        for k, key in (("red", "red"), ("grn", "green"), ("blu", "blue")):
+        for k, key in (("red", "red"),):
             with rasterio.open(it[key]) as ds:
                 bands[k] = ds.read(1, window=w)
         with rasterio.open(it["scl"]) as ds:
             bands["scl"] = ds.read(1, window=from_bounds(*wb, ds.transform), out_shape=nir.shape, resampling=Resampling.nearest)
-        clear, pts, st = detect(bands)
+        clear, pts, st = detect(bands, strict=PRE == "v2/")
         if st["mad"] > MAD_MAX:
             return dict(skip="rough")
         T = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
@@ -162,7 +165,7 @@ def run_box(args):
     c, bucket = r2()
     if c:
         for ext in (".npz", ".pts", ".done"):
-            r2_get(c, bucket, f"state/{name}{ext}", os.path.join(root, name + ext))
+            r2_get(c, bucket, PRE + f"state/{name}{ext}", os.path.join(root, name + ext))
     st = State(root, name)
     if start == "last":
         start = start_of(st.done, end)
@@ -173,7 +176,7 @@ def run_box(args):
             for ext in (".npz", ".pts", ".done"):
                 f = os.path.join(root, name + ext)
                 if os.path.exists(f):
-                    c.upload_file(f, bucket, f"state/{name}{ext}")
+                    c.upload_file(f, bucket, PRE + f"state/{name}{ext}")
 
 
 def _run_box(name, st, start, end, deadline, t0):
@@ -227,7 +230,7 @@ def cmd_run(a):
           f"min={sec / 60:.1f} sec_per_img={sec * a.workers / max(tot['imgs'], 1):.1f}", flush=True)
     c, bucket = r2()
     if c and stopped:   # 時間切れで残った区画がある：続きの合図を置く
-        c.put_object(Bucket=bucket, Key=f"ctl/continue/{(a.shard or 'boxes').replace('/', '-')}", Body=b"1")
+        c.put_object(Bucket=bucket, Key=PRE + f"ctl/continue/{(a.shard or 'boxes').replace('/', '-')}", Body=b"1")
 
 
 def cmd_export(a):
@@ -238,7 +241,7 @@ def cmd_export(a):
         os.makedirs(a.state, exist_ok=True)
         for name in boxes:
             for ext in (".npz", ".pts", ".done"):
-                r2_get(c, bucket, f"state/{name}{ext}", os.path.join(a.state, name + ext))
+                r2_get(c, bucket, PRE + f"state/{name}{ext}", os.path.join(a.state, name + ext))
     os.makedirs(os.path.join(a.out, "paid"), exist_ok=True); os.makedirs(os.path.join(a.out, "free"), exist_ok=True)
     index = {}
     for name in boxes:
@@ -276,9 +279,9 @@ def cmd_export(a):
     if c:
         for name in index:
             for kind in ("paid", "free"):
-                c.upload_file(os.path.join(a.out, kind, name + ".json"), bucket, f"pub/{kind}/{name}.json",
+                c.upload_file(os.path.join(a.out, kind, name + ".json"), bucket, PRE + f"pub/{kind}/{name}.json",
                               ExtraArgs={"ContentType": "application/json"})
-        c.upload_file(part, bucket, "pub/index-parts/" + os.path.basename(part))
+        c.upload_file(part, bucket, PRE + "pub/index-parts/" + os.path.basename(part))
     print("exported", len(index), "boxes")
 
 
@@ -286,23 +289,23 @@ def cmd_merge(a):
     """R2 の pub/index-parts/ をまとめて pub/index.json にする。"""
     c, bucket = r2()
     index = {}
-    for o in c.list_objects_v2(Bucket=bucket, Prefix="pub/index-parts/").get("Contents", []):
+    for o in c.list_objects_v2(Bucket=bucket, Prefix=PRE + "pub/index-parts/").get("Contents", []):
         for k, v in json.loads(c.get_object(Bucket=bucket, Key=o["Key"])["Body"].read()).items():
             old = index.get(k)   # 同じ区画が2つの分にあるときは、新しく撮ったほう（同じなら回数の多いほう）を使う
             if not old or (v.get("updated") or "", v.get("passes", 0)) > (old.get("updated") or "", old.get("passes", 0)):
                 index[k] = v
     try:   # どの分にも無い区画は、今の一覧の行を残す（区画を絞った回が、前に絞った回の分を上書きしても、地図から消えないように）
-        now = json.loads(c.get_object(Bucket=bucket, Key="pub/index.json")["Body"].read())
+        now = json.loads(c.get_object(Bucket=bucket, Key=PRE + "pub/index.json")["Body"].read())
     except c.exceptions.NoSuchKey:
         now = {}
     boxes = set(json.load(open(os.path.join(HERE, "boxes.json"))))
     for k, v in now.items():
         if k in boxes:
             index.setdefault(k, v)
-    c.put_object(Bucket=bucket, Key="pub/index.json", Body=json.dumps(index, separators=(",", ":")).encode(),
+    c.put_object(Bucket=bucket, Key=PRE + "pub/index.json", Body=json.dumps(index, separators=(",", ":")).encode(),
                  ContentType="application/json")
     print("index", len(index), "boxes")
-    more = c.list_objects_v2(Bucket=bucket, Prefix="ctl/continue/").get("Contents", [])
+    more = c.list_objects_v2(Bucket=bucket, Prefix=PRE + "ctl/continue/").get("Contents", [])
     for o in more:
         c.delete_object(Bucket=bucket, Key=o["Key"])
     print("continue", len(more))

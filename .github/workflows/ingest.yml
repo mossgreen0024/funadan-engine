@@ -9,13 +9,16 @@ on:
       start: {description: "始め（YYYY-MM-DD。空なら最後に済んだ日の続きから）", required: false, default: ""}
       end: {description: "終わり（YYYY-MM-DD。空なら今日）", required: false, default: ""}
       boxes: {description: "区画を絞るとき（例 520_134,521_135。空なら全部）", required: false, default: ""}
+      prefix: {description: "置き場（空＝今のデータ。v2/＝新しい見分け方で別に作る）", required: false, default: "", type: choice, options: ["", "v2/"]}
   schedule:   # 毎日 6:30（日本時間）。最後に済んだ日の続きから
     - cron: "30 21 * * *"
 permissions:
   contents: read
 concurrency:
-  group: ingest
+  group: ingest${{ inputs.prefix }}   # 置き場ごとに1つずつ
   cancel-in-progress: false
+env:
+  R2_PREFIX: ${{ inputs.prefix }}
 jobs:
   run:
     runs-on: ubuntu-24.04
@@ -87,4 +90,5 @@ jobs:
           IN_START: ${{ inputs.start }}
           IN_END: ${{ inputs.end }}
           IN_BOXES: ${{ inputs.boxes }}
-        run: gh workflow run ingest.yml -R "$GITHUB_REPOSITORY" -f start="$IN_START" -f end="$IN_END" -f boxes="$IN_BOXES"
+          IN_PREFIX: ${{ inputs.prefix }}
+        run: gh workflow run ingest.yml -R "$GITHUB_REPOSITORY" -f start="$IN_START" -f end="$IN_END" -f boxes="$IN_BOXES" -f prefix="$IN_PREFIX"
