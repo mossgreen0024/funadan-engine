@@ -9,16 +9,16 @@ on:
       start: {description: "始め（YYYY-MM-DD。空なら最後に済んだ日の続きから）", required: false, default: ""}
       end: {description: "終わり（YYYY-MM-DD。空なら今日）", required: false, default: ""}
       boxes: {description: "区画を絞るとき（例 520_134,521_135。空なら全部）", required: false, default: ""}
-      prefix: {description: "置き場（空＝今のデータ。v2/＝新しい見分け方で別に作る）", required: false, default: "", type: choice, options: ["", "v2/"]}
+      prefix: {description: "置き場（v2/＝今のデータ。前＝前の見分け方のデータ）", required: false, default: "v2/", type: choice, options: ["v2/", "前"]}
   schedule:   # 毎日 6:30（日本時間）。最後に済んだ日の続きから
     - cron: "30 21 * * *"
 permissions:
   contents: read
 concurrency:
-  group: ingest${{ inputs.prefix }}   # 置き場ごとに1つずつ
+  group: ingest${{ inputs.prefix || 'v2/' }}   # 置き場ごとに1つずつ
   cancel-in-progress: false
 env:
-  R2_PREFIX: ${{ inputs.prefix }}
+  R2_PREFIX: ${{ inputs.prefix != '前' && 'v2/' || '' }}   # schedule（入力なし）も v2/
 jobs:
   run:
     runs-on: ubuntu-24.04
