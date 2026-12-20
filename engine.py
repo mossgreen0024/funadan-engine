@@ -235,7 +235,8 @@ def cmd_run(a):
 
 def rough_days(pts, name):
     """船でないもの（白波・流氷・雲の切れ端）が一面に残った日を返す。pts は {日付: [[緯度, 経度], …]}。
-    外すのは、点が40個以上で、その区画のふだん（中央値）の8倍以上あり、ふだん船がいる所に入る点が1割以下の日だけ（船の多い日は、ふだん船がいる所に点が集まる）。
+    外すのは次のどちらかの日だけ（船の多い日は、ふだん船がいる所に点が集まる）。倍は、その区画のふだん（中央値）と比べた数。
+      点が40個以上・8倍以上で、ふだん船がいる所に入る点が1割以下／点が150個以上・6倍以上で、ふだん船がいる所に入る点が4割以下
     ふだん船がいる所：点の多くない日のうち、3日以上かつ5%以上の日に船が写った、約1.2km四方のマス。"""
     if not pts:
         return set()
@@ -248,7 +249,12 @@ def rough_days(pts, name):
         for q in set(cells[d]):
             days[q] += 1
     need = max(3, 0.05 * len(calm))
-    return {d for d, v in cells.items() if len(v) >= 40 and len(v) >= 8 * max(med, 1) and sum(days[q] >= need for q in v) <= 0.1 * len(v)}
+    out = set()
+    for d, v in cells.items():
+        n, x, usual = len(v), len(v) / max(med, 1), sum(days[q] >= need for q in v) / len(v)
+        if (n >= 40 and x >= 8 and usual <= 0.1) or (n >= 150 and x >= 6 and usual <= 0.4):
+            out.add(d)
+    return out
 
 
 def cmd_export(a):
