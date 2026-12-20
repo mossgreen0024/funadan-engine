@@ -233,6 +233,24 @@ def cmd_run(a):
         c.put_object(Bucket=bucket, Key=PRE + f"ctl/continue/{(a.shard or 'boxes').replace('/', '-')}", Body=b"1")
 
 
+def rough_days(pts, name):
+    """船でないもの（白波・流氷・雲の切れ端）が一面に残った日を返す。pts は {日付: [[緯度, 経度], …]}。
+    外すのは、点が40個以上で、その区画のふだん（中央値）の8倍以上あり、ふだん船がいる所に入る点が1割以下の日だけ（船の多い日は、ふだん船がいる所に点が集まる）。
+    ふだん船がいる所：点の多くない日のうち、3日以上かつ5%以上の日に船が写った、約1.2km四方のマス。"""
+    if not pts:
+        return set()
+    lo0, la0, _, _ = box_bounds(name); g = D * 5
+    cells = {d: [(int((p[0] - la0) / g), int((p[1] - lo0) / g)) for p in v] for d, v in pts.items()}
+    med = float(np.median([len(v) for v in pts.values()]))
+    calm = [d for d in pts if len(pts[d]) <= max(30, 3 * med)]
+    days = defaultdict(int)
+    for d in calm:
+        for q in set(cells[d]):
+            days[q] += 1
+    need = max(3, 0.05 * len(calm))
+    return {d for d, v in cells.items() if len(v) >= 40 and len(v) >= 8 * max(med, 1) and sum(days[q] >= need for q in v) <= 0.1 * len(v)}
+
+
 def cmd_export(a):
     """ページ用：区画ごとに paid/名前.json（月ごとの傾向・過去の点）と free/名前.json（最新の日の点）、index.json。"""
     boxes = pick(a)
@@ -249,6 +267,15 @@ def cmd_export(a):
         if not os.path.exists(p + ".npz"):
             continue
         z = np.load(p + ".npz"); obs, det, hit = (z[k].astype(np.int32) for k in ("obs", "det", "hit"))
+        lo0, la0, _, _ = box_bounds(name)
+        pts = defaultdict(list)
+        if os.path.exists(p + ".pts"):
+            for l in open(p + ".pts"):
+                d, x, y = l.strip().split(","); pts[d].append([float(y), float(x)])
+        for d in rough_days(pts, name) if PRE == "v2/" else ():   # 白波などの日は、点も数も出さない（置き場の state には残す。見えた回数は日ごとに分けていないので、そのまま）
+            m = int(d[5:7]) - 1; k = [min(int((y - la0) / D), N - 1) * N + min(int((x - lo0) / D), N - 1) for y, x in pts.pop(d)]
+            np.subtract.at(det[m], k, 1); hit[m, list(set(k))] -= 1
+        det, hit = np.maximum(det, 0), np.maximum(hit, 0)
         O, Hh = obs.sum(0), hit.sum(0)
         fixed = (O >= 5) & (Hh >= 0.5 * O)
         det[:, fixed] = 0
@@ -256,12 +283,7 @@ def cmd_export(a):
         o2 = obs.reshape(12, N // 2, 2, N // 2, 2).max((2, 4)).reshape(12, -1)
         d2 = det.reshape(12, N // 2, 2, N // 2, 2).sum((2, 4)).reshape(12, -1)
         cells = [[int(k)] + o2[:, k].tolist() + d2[:, k].tolist() for k in np.nonzero(o2.sum(0))[0]]
-        lo0, la0, _, _ = box_bounds(name)
         fx = [[round(la0 + (k // N + .5) * D, 5), round(lo0 + (k % N + .5) * D, 5)] for k in np.nonzero(fixed)[0]]
-        pts = defaultdict(list)
-        if os.path.exists(p + ".pts"):
-            for l in open(p + ".pts"):
-                d, x, y = l.strip().split(","); pts[d].append([float(y), float(x)])
         dates = sorted(pts)
         latest = dates[-1] if dates else None
         done = open(p + ".done").read().split() if os.path.exists(p + ".done") else []
