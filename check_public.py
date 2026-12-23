@@ -19,8 +19,8 @@ PATTERNS = {
     "Mac のフォルダの場所": r"/Users/|/private/tmp/|~/work",
 }
 ALLOWED_FILES = {".gitignore", "README.md", "engine.py", "detect.py", "make_boxes.py", "boxes.json", "requirements.in",
-                 "requirements.txt", "check_public.py",
-                 ".github/workflows/ingest.yml", ".github/workflows/speedtest.yml"}
+                 "requirements.txt", "check_public.py", "sea.py",
+                 ".github/workflows/ingest.yml", ".github/workflows/speedtest.yml", ".github/workflows/sea.yml"}
 
 CO_AUTHOR = re.compile(r"Co-Authored-By: Claude [A-Za-z0-9 .]+ <noreply@anthropic\.com>")   # commit の説明の最後に付ける行（英数字のモデルの名前は問わない）。外すのはメールアドレスの点検だけ
 

@@ -1,0 +1,31 @@
+# 海の予報と衛星の値（sea.py）：毎日、Copernicus Marine の公開の置き場から日本のまわりの分を取り、1度四方ごとのファイルを Cloudflare R2 の own/cop/ に置く。
+# 読むのに鍵は要らない。鍵は R2 に書く手順にだけ Secrets（R2_KEY_ID・R2_SECRET・R2_ENDPOINT・R2_BUCKET）から渡す。ログに出すのは大きさと時間だけ。
+name: sea
+on:
+  workflow_dispatch:
+  schedule:   # 毎日 5:10 と 17:10（日本時間）。片方が動かなくても、もう片方で入る
+    - cron: "10 20 * * *"
+    - cron: "10 8 * * *"
+permissions:
+  contents: read
+concurrency:
+  group: sea
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: 'pip install --require-hashes --only-binary=:all: -r requirements.txt'
+      - env:   # R2 の鍵は、R2 に書く手順にだけ渡す
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: python sea.py run --out "$RUNNER_TEMP/sea"

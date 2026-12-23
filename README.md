@@ -5,6 +5,8 @@ Sentinel-2 L2A の衛星写真から、日本の沿岸の区画（0.25度四方�
 - engine.py：計算の本体（使い方は先頭の説明）
 - detect.py：写真1枚から船の点を見つける
 - make_boxes.py：区画の一覧 boxes.json を作る（陸地は Natural Earth）
+- sea.py：日本のまわりの海流・深さごとの水温・海底の水温・プランクトンを、1度四方ごとの小さなファイルにする（毎日。使い方は先頭の説明）
 - 衛星写真：Contains modified Copernicus Sentinel data（Earth Search の公開データ）
+- 海流・水温・プランクトン：Generated using E.U. Copernicus Marine Service Information（doi:10.48670/moi-00016、doi:10.48670/moi-00279）
 
 このリポジトリのコードの利用・複製・改変は許可していません（ライセンスなし）。
