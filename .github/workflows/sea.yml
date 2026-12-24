@@ -1,4 +1,4 @@
-# 海の予報と衛星の値（sea.py）：毎日、Copernicus Marine の公開の置き場から日本のまわりの分を取り、1度四方ごとのファイルを Cloudflare R2 の own/cop/ に置く。
+# 海の予報と衛星の値（sea.py）：毎日、Copernicus Marine と NOAA（風）の公開の置き場から日本のまわりの分を取り、1度四方ごとのファイルを Cloudflare R2 の own/cop/ に置く。
 # 読むのに鍵は要らない。鍵は R2 に書く手順にだけ Secrets（R2_KEY_ID・R2_SECRET・R2_ENDPOINT・R2_BUCKET）から渡す。ログに出すのは大きさと時間だけ。
 name: sea
 on:
